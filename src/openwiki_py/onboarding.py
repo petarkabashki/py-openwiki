@@ -52,6 +52,22 @@ async def save_openwiki_onboarding_config(config: Dict[str, Any]) -> None:
         openwiki_instructions_path.write_text(wiki_goal.strip() + "\n", encoding="utf-8")
         openwiki_instructions_path.chmod(0o600)
 
+def save_openwiki_onboarding_config_sync(config: Dict[str, Any]) -> None:
+    ensure_openwiki_home()
+    normalized_config = normalize_onboarding_config(config)
+    wiki_goal = normalized_config.get("wikiGoal")
+    
+    # Extract JSON config to save to onboarding.json (exclude wikiGoal)
+    json_config = {k: v for k, v in normalized_config.items() if k != "wikiGoal"}
+    
+    # Save onboarding.json
+    openwiki_onboarding_path.write_text(json.dumps(json_config, indent=2) + "\n", encoding="utf-8")
+    openwiki_onboarding_path.chmod(0o600)
+    
+    if wiki_goal and wiki_goal.strip():
+        openwiki_instructions_path.write_text(wiki_goal.strip() + "\n", encoding="utf-8")
+        openwiki_instructions_path.chmod(0o600)
+
 def get_repository_wiki_instructions_path(repo_root: Union[str, Path]) -> Path:
     return Path(repo_root) / OPEN_WIKI_DIR / REPOSITORY_INSTRUCTIONS_FILE
 

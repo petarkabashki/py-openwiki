@@ -16,8 +16,8 @@ from openwiki_py.constants import (
     getProviderRegionEnvKey,
     OPENWIKI_PROVIDER_ENV_KEY,
 )
-from openwiki_py.onboarding import save_openwiki_onboarding_config
-from openwiki_py.env import save_openwiki_env
+from openwiki_py.onboarding import save_openwiki_onboarding_config_sync
+from openwiki_py.env import save_openwiki_env_sync
 
 class OnboardingScreen(Screen):
     CSS = """
@@ -369,14 +369,12 @@ class OnboardingScreen(Screen):
             "wikiGoal": default_wiki_goal,
         }
 
-        # Async persist credentials and onboarding config to disk.
-        import asyncio
-        loop = asyncio.get_event_loop()
-        asyncio.run_coroutine_threadsafe(save_openwiki_env(env_updates), loop)
-        asyncio.run_coroutine_threadsafe(
-            save_openwiki_onboarding_config(onboarding_config),
-            loop,
-        )
+        # Persist credentials and onboarding config to disk synchronously.
+        try:
+            save_openwiki_env_sync(env_updates)
+            save_openwiki_onboarding_config_sync(onboarding_config)
+        except OSError:
+            pass
 
         # Dismiss this screen (popping it off the top of the stack) before
         # notifying on_complete, which may push a new screen (e.g.

@@ -14,6 +14,7 @@ from openwiki_py.constants import (
     getDefaultModelId,
     resolveConfiguredProvider,
     OPENWIKI_MODEL_ID_ENV_KEY,
+    OPENWIKI_PROVIDER_ENV_KEY,
 )
 from openwiki_py.agent.types import OpenWikiRunEvent, OpenWikiCommand
 
@@ -413,6 +414,10 @@ class OpenWikiApp(App):
         self.model_id = getDefaultModelId(self.provider)
         self.query_one(TuiHeader).update_status(f"Provider switched to {self.provider}", model_id=self.model_id)
         self.query_one(RunLog).write(f"Provider switched to [bold]{self.provider}[/], model set to [bold]{self.model_id}[/].")
+        self.persist_env_updates({
+            OPENWIKI_PROVIDER_ENV_KEY: provider_id,
+            OPENWIKI_MODEL_ID_ENV_KEY: self.model_id,
+        })
 
     def handle_model_select(self, model_id: str) -> None:
         self.model_id = model_id
@@ -424,9 +429,14 @@ class OpenWikiApp(App):
         """Write env var updates to ~/.openwiki/.env (not just os.environ),
         so settings changed mid-session (model, API key, LangSmith key)
         survive a restart the same way onboarding-set values do."""
-        import asyncio
-        from openwiki_py.env import save_openwiki_env
-        asyncio.run_coroutine_threadsafe(save_openwiki_env(updates), asyncio.get_event_loop())
+        from openwiki_py.env import save_openwiki_env_sync
+        try:
+            save_openwiki_env_sync(updates)
+        except OSError as e:
+            try:
+                self.query_one(RunLog).log_debug(f"Failed to persist env updates: {e}")
+            except Exception:
+                pass
 
     def prompt_for_value(self, prompt_type: str, prompt_message: str) -> None:
         self._prompt_state = {"type": prompt_type}

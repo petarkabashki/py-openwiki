@@ -40,6 +40,7 @@ openwiki-py auth tools <provider>
 openwiki-py ingest <source|source-instance|all>
 openwiki-py cron list|pause|resume|delete <source|all>
 openwiki-py ngrok start [url] [--port <port>]
+openwiki-py migrate [--dry-run] [--modelId <model>]
 ```
 
 Bare `openwiki-py` opens the interactive code-mode chat for the current

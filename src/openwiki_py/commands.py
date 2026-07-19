@@ -46,6 +46,13 @@ class HelpCommand(CliCommand):
     exitCode: int = 0
 
 @dataclass
+class MigrateCommand(CliCommand):
+    dryRun: bool = False
+    modelId: Optional[str] = None
+    kind: str = "migrate"
+    exitCode: int = 0
+
+@dataclass
 class RunCommand(CliCommand):
     command: Literal["chat", "init", "update"]
     dryRun: bool
@@ -87,6 +94,7 @@ help_content: Dict[str, Any] = {
         "openwiki cron resume <source|all>",
         "openwiki cron delete <source|all>",
         "openwiki ngrok start [url] [--port <port>]",
+        "openwiki migrate [--dry-run] [--modelId <model>]",
     ],
     "commands": [
         {
@@ -136,6 +144,10 @@ help_content: Dict[str, Any] = {
         {
             "label": "openwiki ngrok start [url]",
             "description": "Start an ngrok tunnel for Slack OAuth, optionally using a fixed HTTPS URL.",
+        },
+        {
+            "label": "openwiki migrate [--dry-run] [--modelId <model>]",
+            "description": "Run the migrate-wiki-to-okf workflow to format and clean the wiki docs to conform to the OpenWiki Knowledge Format (OKF).",
         },
     ],
     "options": [
@@ -234,6 +246,11 @@ def is_openwiki_run_mode(value: str) -> bool:
     return value in ("personal", "code")
 
 def parse_command(argv: List[str]) -> CliCommand:
+    if argv:
+        base_name = os.path.basename(argv[0])
+        if base_name in ("openwiki", "openwiki-py", "__main__.py") or "pytest" in base_name:
+            argv = argv[1:]
+
     if not argv:
         return parse_run_command([], "code", "default")
 
@@ -381,6 +398,32 @@ def parse_command(argv: List[str]) -> CliCommand:
         return ErrorCommand(
             message="Usage: openwiki cron list | pause <source|all> | resume <source|all> | delete <source|all>"
         )
+
+    if argv[0] == "migrate":
+        dry_run = False
+        model_id = None
+        option_args = argv[1:]
+        index = 0
+        while index < len(option_args):
+            arg = option_args[index]
+            if arg in ("--dry-run", "-d"):
+                dry_run = True
+                index += 1
+                continue
+            if arg in ("--modelId", "--model-id"):
+                if index + 1 >= len(option_args):
+                    return ErrorCommand(message=f"{arg} requires a model ID.")
+                raw_model_id = option_args[index + 1]
+                if raw_model_id.startswith("-"):
+                    return ErrorCommand(message=f"{arg} requires a model ID.")
+                parsed_model_id = normalizeModelId(raw_model_id)
+                if not isValidModelId(parsed_model_id):
+                    return ErrorCommand(message=f"Invalid model ID: {raw_model_id}")
+                model_id = parsed_model_id
+                index += 2
+                continue
+            return ErrorCommand(message=f"Unknown option for migrate: {arg}")
+        return MigrateCommand(dryRun=dry_run, modelId=model_id)
 
     if is_openwiki_run_mode(argv[0]):
         return parse_run_command(argv[1:], cast(Literal["personal", "code"], argv[0]), "positional")

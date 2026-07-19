@@ -47,3 +47,23 @@ async def test_dispatches_to_print_mode_execution():
                     assert exit_code == 42
                     mock_run_print.assert_called_once_with(cmd)
                     mock_load_env.assert_called_once()
+
+@pytest.mark.asyncio
+async def test_dispatches_to_migrate_mode_execution():
+    with mock.patch("openwiki_py.cli.load_openwiki_env") as mock_load_env:
+        with mock.patch("openwiki_py.cli.resolve_startup_command") as mock_resolve_startup:
+            with mock.patch("openwiki_py.cli.run_migrate_command", return_value=99) as mock_run_migrate:
+                from openwiki_py.commands import MigrateCommand
+                cmd = MigrateCommand(dryRun=True, modelId="gpt-4o")
+                mock_resolve_startup.return_value = cmd
+                exit_code = await async_main(["openwiki", "migrate", "--dry-run", "--model-id", "gpt-4o"])
+                assert exit_code == 99
+                mock_run_migrate.assert_called_once_with(cmd)
+                mock_load_env.assert_called_once()
+
+def test_parses_migrate_command():
+    from openwiki_py.commands import parse_command, MigrateCommand
+    cmd = parse_command(["migrate", "--dry-run", "--modelId", "gpt-4o"])
+    assert isinstance(cmd, MigrateCommand)
+    assert cmd.dryRun is True
+    assert cmd.modelId == "gpt-4o"

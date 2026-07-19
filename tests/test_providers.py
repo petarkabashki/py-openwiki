@@ -42,3 +42,64 @@ def test_creates_openai_compatible_fallback_model():
         assert model.max_retries == 1
         assert str(model.openai_api_base) == "http://localhost:8000/v1"
         assert model.openai_api_key.get_secret_value() == "test-compat-key"
+
+def test_creates_gemini_model():
+    from langchain_google_genai import ChatGoogleGenerativeAI
+    with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "test-gemini-key"}):
+        model = create_model("gemini", "gemini-3.5-flash", 3)
+        assert isinstance(model, ChatGoogleGenerativeAI)
+        assert model.model == "gemini-3.5-flash"
+        assert model.max_retries == 3
+        assert model.google_api_key.get_secret_value() == "test-gemini-key"
+
+def test_creates_bedrock_model():
+    from langchain_aws import ChatBedrock
+    env = {
+        "BEDROCK_AWS_ACCESS_KEY_ID": "test-access-key",
+        "BEDROCK_AWS_SECRET_ACCESS_KEY": "test-secret-key",
+        "BEDROCK_AWS_REGION": "us-east-1",
+    }
+    with mock.patch.dict(os.environ, env):
+        model = create_model("bedrock", "anthropic.claude-3-5-sonnet-20240620-v1:0", 1)
+        assert isinstance(model, ChatBedrock)
+        assert model.model_id == "anthropic.claude-3-5-sonnet-20240620-v1:0"
+        assert model.aws_access_key_id.get_secret_value() == "test-access-key"
+        assert model.aws_secret_access_key.get_secret_value() == "test-secret-key"
+        assert model.region_name == "us-east-1"
+
+def test_creates_gemini_enterprise_model():
+    import sys
+    from unittest.mock import MagicMock
+    mock_vertex = MagicMock()
+    mock_chat_vertex = MagicMock()
+    mock_vertex.ChatVertexAI = mock_chat_vertex
+    
+    sys.modules["langchain_google_vertexai"] = mock_vertex
+    try:
+        env = {
+            "GOOGLE_CLOUD_PROJECT": "test-project",
+            "GOOGLE_CLOUD_LOCATION": "us-central1",
+        }
+        with mock.patch.dict(os.environ, env):
+            model = create_model("gemini-enterprise", "publishers/google/models/gemini-1.5-pro", 4)
+            assert model == mock_chat_vertex.return_value
+            mock_chat_vertex.assert_called_once_with(
+                model_name="gemini-1.5-pro",
+                project="test-project",
+                location="us-central1",
+                max_retries=4,
+            )
+    finally:
+        del sys.modules["langchain_google_vertexai"]
+
+def test_creates_gemini_enterprise_model_missing_dep():
+    import pytest
+    with mock.patch.dict("sys.modules", {"langchain_google_vertexai": None}):
+        env = {
+            "GOOGLE_CLOUD_PROJECT": "test-project",
+            "GOOGLE_CLOUD_LOCATION": "us-central1",
+        }
+        with mock.patch.dict(os.environ, env):
+            with pytest.raises(ImportError) as exc_info:
+                create_model("gemini-enterprise", "gemini-1.5-pro", 2)
+            assert "langchain-google-vertexai is required" in str(exc_info.value)

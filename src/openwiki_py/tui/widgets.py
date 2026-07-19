@@ -1,8 +1,11 @@
 from textual import events
 from textual.widgets import Input, Static
 from textual.containers import Vertical
+from textual.suggester import SuggestFromList
 from rich.text import Text
 from typing import Optional
+
+from openwiki_py.tui.slash import slash_command_options
 
 class TuiHeader(Static):
     """A beautiful custom header for OpenWiki TUI."""
@@ -32,7 +35,14 @@ class ChatInput(Vertical):
     """Container for input field and controls."""
 
     def compose(self):
-        yield Input(placeholder="Type a message or slash command...", id="chat-input")
+        yield Input(
+            placeholder="Type a message or slash command...",
+            id="chat-input",
+            suggester=SuggestFromList(
+                [opt.label for opt in slash_command_options],
+                case_sensitive=False
+            )
+        )
 
 class PaneDivider(Static, can_focus=True):
     """A vertical divider that resizes the sibling panes on either side of it.

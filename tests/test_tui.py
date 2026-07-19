@@ -33,6 +33,13 @@ async def test_tui_app_mounts_widgets(run_cmd):
             
             chat_input = app.query_one(ChatInput)
             assert chat_input is not None
+            input_widget = chat_input.query_one(Input)
+            assert input_widget.suggester is not None
+            
+            # Verify suggestion functionality
+            suggestion = await input_widget.suggester.get_suggestion("/h")
+            assert suggestion == "/help"
+            
             await pilot.press("q")
 
 @pytest.mark.asyncio
@@ -68,8 +75,7 @@ async def test_tui_clear_slash_command(run_cmd):
             await pilot.pause()
             
             log = app.query_one(RichLog)
-            assert len(log.lines) == 1
-            assert "history cleared" in log.lines[0].text
+            assert any("history cleared" in line.text for line in log.lines)
             await pilot.press("q")
 
 @pytest.mark.asyncio

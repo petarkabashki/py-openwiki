@@ -11,6 +11,7 @@ from openwiki_py.commands import (
     NgrokCommand,
     CronCommand,
     IngestCommand,
+    MigrateCommand,
     should_run_non_interactively,
     get_help_text,
 )
@@ -140,6 +141,49 @@ async def run_auth_command(command: AuthCommand) -> int:
         sys.stderr.write(f"{str(e)}\n")
         return 1
 
+async def run_migrate_command(command: MigrateCommand) -> int:
+    import sys
+    if command.dryRun:
+        sys.stdout.write("Dry run: migrate command parsed successfully. Migration would run the migrate-wiki-to-okf workflow.\n")
+        sys.stdout.flush()
+        return 0
+
+    from openwiki_py.agent.runtime import run_openwiki_agent, create_openwiki_thread_id
+    from openwiki_py.agent.types import OpenWikiRunOptions, OpenWikiOutputMode
+    import os
+
+    try:
+        user_message = "Make the existing OpenWiki fully OKF-compliant by running the migrate-wiki-to-okf workflow."
+        runtime_cwd = os.getcwd()
+        runtime_output_mode: OpenWikiOutputMode = "repository"
+        
+        output = []
+        options = OpenWikiRunOptions(
+            debug=False,
+            isFollowup=False,
+            modelId=command.modelId,
+            outputMode=runtime_output_mode,
+            threadId=create_openwiki_thread_id(runtime_cwd),
+            userMessage=user_message,
+            onEvent=lambda event: output.append(event.text) if (event.type == "text" and getattr(event, "source", "main") != "subgraph") else None
+        )
+        
+        await run_openwiki_agent(
+            "update",
+            cwd=runtime_cwd,
+            options=options,
+        )
+        
+        text = "".join(output).strip()
+        if len(text) > 0:
+            sys.stdout.write(f"{text}\n")
+            sys.stdout.flush()
+        return 0
+    except Exception as error:
+        sys.stderr.write(f"{str(error)}\n")
+        sys.stderr.flush()
+        return 1
+
 async def async_main(argv: list[str]) -> int:
     parsed_command = parse_command(argv)
 
@@ -152,7 +196,7 @@ async def async_main(argv: list[str]) -> int:
         sys.stderr.write(f"{parsed_command.message}\n")
         return parsed_command.exitCode
 
-    if parsed_command.kind in ("run", "auth", "cron", "ingest", "ngrok"):
+    if parsed_command.kind in ("run", "auth", "cron", "ingest", "ngrok", "migrate"):
         await load_openwiki_env()
 
     command = await resolve_startup_command(parsed_command, cwd=os.getcwd())
@@ -172,6 +216,9 @@ async def async_main(argv: list[str]) -> int:
 
     if isinstance(command, IngestCommand):
         return await run_ingest_command(command)
+
+    if isinstance(command, MigrateCommand):
+        return await run_migrate_command(command)
 
     if isinstance(command, RunCommand):
         is_stdin_tty = sys.stdin.isatty()

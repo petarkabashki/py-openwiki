@@ -1,5 +1,5 @@
 import datetime
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 from croniter import croniter  # type: ignore[import-untyped]
 from cron_descriptor import get_description  # type: ignore[import-untyped]
 
@@ -43,16 +43,97 @@ def get_suggested_cron_expression(config: Dict[str, Any]) -> str:
     sched = config.get("ingestionSchedule") or {}
     return sched.get("expression") or "0 2 * * *"
 
+def install_crontab_job(cron_expression: str, cwd: str) -> Optional[str]:
+    import sys
+    import os
+    import subprocess
+
+    python_exe = sys.executable or "python3"
+    cli_path = os.path.abspath(sys.argv[0])
+    
+    logs_dir = os.path.expanduser("~/.openwiki/logs")
+    try:
+        os.makedirs(logs_dir, exist_ok=True)
+    except OSError:
+        pass
+    log_file = os.path.join(logs_dir, "ingestion.schedule.log")
+    
+    cron_line = f"{cron_expression} cd {os.path.abspath(cwd)} && {python_exe} {cli_path} ingest all --scheduled --print >> {log_file} 2>&1 # OPENWIKI CRON JOB"
+
+    try:
+        res = subprocess.run(["crontab", "-l"], capture_output=True, text=True)
+        current_cron = res.stdout if res.returncode == 0 else ""
+        if res.returncode != 0 and "no crontab" not in res.stderr.lower():
+            return f"Failed to list crontab: {res.stderr.strip()}"
+    except Exception as e:
+        return f"Failed to access crontab: {str(e)}"
+
+    lines = current_cron.splitlines()
+    new_lines = []
+    replaced = False
+    for line in lines:
+        if "# OPENWIKI CRON JOB" in line:
+            new_lines.append(cron_line)
+            replaced = True
+        else:
+            new_lines.append(line)
+            
+    if not replaced:
+        new_lines.append(cron_line)
+        
+    new_cron = "\n".join(new_lines) + "\n"
+
+    try:
+        subprocess.run(["crontab", "-"], input=new_cron, text=True, check=True, capture_output=True)
+        return None
+    except Exception as e:
+        return f"Failed to write to crontab: {str(e)}"
+
+def remove_crontab_job() -> Optional[str]:
+    import subprocess
+    try:
+        res = subprocess.run(["crontab", "-l"], capture_output=True, text=True)
+        if res.returncode != 0:
+            if "no crontab" in res.stderr.lower():
+                return None
+            return f"Failed to list crontab: {res.stderr.strip()}"
+        current_cron = res.stdout
+    except Exception as e:
+        return f"Failed to access crontab: {str(e)}"
+
+    lines = current_cron.splitlines()
+    new_lines = [line for line in lines if "# OPENWIKI CRON JOB" not in line]
+    
+    if len(new_lines) == len(lines):
+        return None
+        
+    if not new_lines:
+        try:
+            subprocess.run(["crontab", "-r"], check=True, capture_output=True)
+            return None
+        except Exception as e:
+            return f"Failed to remove crontab: {str(e)}"
+
+    new_cron = "\n".join(new_lines) + "\n"
+    try:
+        subprocess.run(["crontab", "-"], input=new_cron, text=True, check=True, capture_output=True)
+        return None
+    except Exception as e:
+        return f"Failed to write to crontab: {str(e)}"
+
 async def install_connector_schedule(connector_id: str, cron_expression: str, cwd: str) -> Dict[str, Any]:
     validation = validate_cron_expression(cron_expression)
     if not validation["valid"]:
         raise ValueError(validation["error"])
         
-    return {
+    warning = install_crontab_job(cron_expression, cwd)
+    res = {
         "description": validation["description"],
         "expression": validation["expression"],
-        "warning": "Schedule saved, but native installation is currently macOS-only.",
     }
+    if warning:
+        res["warning"] = warning
+    return res
 
 async def list_connector_schedules(config: Dict[str, Any]) -> List[Dict[str, Any]]:
     sched = config.get("ingestionSchedule")
@@ -64,7 +145,7 @@ async def list_connector_schedules(config: Dict[str, Any]) -> List[Dict[str, Any
             "description": sched.get("description", ""),
             "displayName": "All ingestion",
             "expression": sched.get("expression", ""),
-            "launchAgentLoaded": False if sched.get("pausedAt") else False,
+            "launchAgentLoaded": False if sched.get("pausedAt") else True,
             "launchAgentPath": sched.get("launchAgentPath"),
             "launchAgentPlistExists": False,
             "pausedAt": sched.get("pausedAt"),
@@ -88,13 +169,23 @@ async def pause_connector_schedules(config: Dict[str, Any], target: str) -> Dict
     next_config["ingestionSchedule"]["pausedAt"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
     next_config["ingestionSchedule"]["updatedAt"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
     
+    warning = remove_crontab_job()
+    next_config["ingestionSchedule"]["warning"] = warning
+    
     reconciled = await reconcile_openwiki_power_schedule(next_config)
+    
+    warnings = []
+    if warning:
+        warnings.append(warning)
+    if reconciled.get("powerSchedule", {}).get("warning"):
+        warnings.append(reconciled["powerSchedule"]["warning"])
+        
     return {
         "config": reconciled["config"],
         "connectorIds": ["all"],
         "powerSchedule": reconciled.get("powerSchedule"),
         "skippedConnectorIds": [],
-        "warnings": [reconciled["powerSchedule"]["warning"]] if reconciled.get("powerSchedule", {}).get("warning") else [],
+        "warnings": warnings,
     }
 
 async def resume_connector_schedules(config: Dict[str, Any], cwd: str, target: str) -> Dict[str, Any]:
@@ -118,12 +209,19 @@ async def resume_connector_schedules(config: Dict[str, Any], cwd: str, target: s
     }
     
     reconciled = await reconcile_openwiki_power_schedule(next_config)
+    
+    warnings = []
+    if result.get("warning"):
+        warnings.append(result["warning"])
+    if reconciled.get("powerSchedule", {}).get("warning"):
+        warnings.append(reconciled["powerSchedule"]["warning"])
+        
     return {
         "config": reconciled["config"],
         "connectorIds": ["all"],
         "powerSchedule": reconciled.get("powerSchedule"),
         "skippedConnectorIds": [],
-        "warnings": [w for w in [result.get("warning"), reconciled.get("powerSchedule", {}).get("warning")] if w],
+        "warnings": warnings,
     }
 
 async def delete_connector_schedules(config: Dict[str, Any], target: str) -> Dict[str, Any]:
@@ -140,13 +238,22 @@ async def delete_connector_schedules(config: Dict[str, Any], target: str) -> Dic
     if "ingestionSchedule" in next_config:
         del next_config["ingestionSchedule"]
         
+    warning = remove_crontab_job()
+    
     reconciled = await reconcile_openwiki_power_schedule(next_config)
+    
+    warnings = []
+    if warning:
+        warnings.append(warning)
+    if reconciled.get("powerSchedule", {}).get("warning"):
+        warnings.append(reconciled["powerSchedule"]["warning"])
+        
     return {
         "config": reconciled["config"],
         "connectorIds": ["all"],
         "powerSchedule": reconciled.get("powerSchedule"),
         "skippedConnectorIds": [],
-        "warnings": [reconciled["powerSchedule"]["warning"]] if reconciled.get("powerSchedule", {}).get("warning") else [],
+        "warnings": warnings,
     }
 
 async def install_openwiki_power_schedule(config: Dict[str, Any]) -> Dict[str, Any]:
