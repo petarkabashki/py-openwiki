@@ -1,0 +1,81 @@
+[project]
+name = "py-openwiki"
+version = "0.1.0"
+description = "Python port of OpenWiki — DeepAgents documentation CLI"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Documentation",
+  "Topic :: Software Development :: Documentation",
+  "Topic :: Text Processing :: Markup",
+  "Typing :: Typed",
+]
+dependencies = [
+  "deepagents>=0.6.12",
+  "langchain>=1.3.11",
+  "langchain-core>=1.4.8",
+  "langchain-openai>=0.3",
+  "langchain-anthropic>=1.4.7",
+  "langchain-google-genai>=4.2.5",
+  "langchain-aws>=1.6.0",
+  "langgraph>=0.4",
+  "langgraph-checkpoint-sqlite>=2.0",
+  "typer>=0.15",
+  "rich>=13.9",
+  "textual>=1.0",
+  "httpx>=0.28",
+  "pyyaml>=6.0",
+  "croniter>=2.0",
+  "cron-descriptor>=1.4",
+  "posthog>=3.0",
+  "google-auth>=2.0",
+  "langchain-tavily>=0.2",
+]
+
+[project.optional-dependencies]
+aws = ["deepagents[aws]"]
+dev = [
+  "pytest>=8.0",
+  "pytest-asyncio>=0.24",
+  "ruff>=0.9",
+  "mypy>=1.14",
+  "types-PyYAML",
+]
+
+[project.scripts]
+openwiki-py = "openwiki_py.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/openwiki_py"]
+
+[tool.hatch.build.targets.wheel.sources]
+"src" = ""
+
+[tool.uv]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.mypy]
+python_version = "3.12"
+strict = false
+packages = ["openwiki_py"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
