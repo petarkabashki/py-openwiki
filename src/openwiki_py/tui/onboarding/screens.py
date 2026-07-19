@@ -1,7 +1,7 @@
 from typing import Any, Dict, List, Optional, Callable, cast
 from textual.screen import Screen
 from textual.widgets import Label, Input, ListView, ListItem, Button, Footer
-from textual.containers import Vertical, Horizontal
+from textual.containers import Vertical, Horizontal, VerticalScroll
 from textual.app import ComposeResult
 from openwiki_py.credentials import ordered_setup_steps, PromptStep
 from openwiki_py.constants import (
@@ -26,9 +26,10 @@ class OnboardingScreen(Screen):
         align: center middle;
     }
     
-    Vertical#onboarding-panel {
+    VerticalScroll#onboarding-panel {
         width: 70;
         height: auto;
+        max-height: 85%;
         border: double #8257e5;
         background: #121214;
         padding: 2 4;
@@ -94,7 +95,7 @@ class OnboardingScreen(Screen):
         self.model_option_ids: Dict[str, str] = {}
 
     def compose(self) -> ComposeResult:
-        with Vertical(id="onboarding-panel"):
+        with VerticalScroll(id="onboarding-panel"):
             yield Label("", id="step-title", classes="onboarding-title")
             yield Label("", id="step-info", classes="onboarding-info")
             yield Input(placeholder="", id="onboarding-input")

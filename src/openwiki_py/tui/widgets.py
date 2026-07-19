@@ -1,11 +1,46 @@
 from textual import events
 from textual.widgets import Input, Static
 from textual.containers import Vertical
-from textual.suggester import SuggestFromList
+from textual.suggester import Suggester
 from rich.text import Text
 from typing import Optional
 
 from openwiki_py.tui.slash import slash_command_options
+
+class OpenWikiCommandSuggester(Suggester):
+    def __init__(self, app) -> None:
+        super().__init__(case_sensitive=False)
+        self.app = app
+
+    async def get_suggestion(self, value: str) -> Optional[str]:
+        if not value:
+            return None
+
+        # Check for /provider command parameters
+        if value.startswith("/provider ") or value == "/provider":
+            from openwiki_py.constants import SELECTABLE_OPENWIKI_PROVIDERS
+            prefix = value[10:] if value.startswith("/provider ") else ""
+            for p in SELECTABLE_OPENWIKI_PROVIDERS:
+                if p.lower().startswith(prefix.lower()):
+                    return f"/provider {p}"
+            return None
+
+        # Check for /model command parameters
+        if value.startswith("/model ") or value == "/model":
+            from openwiki_py.constants import getProviderModelOptions
+            prefix = value[7:] if value.startswith("/model ") else ""
+            model_options = getProviderModelOptions(self.app.provider)
+            for model in model_options:
+                if model.id.lower().startswith(prefix.lower()):
+                    return f"/model {model.id}"
+            return None
+
+        # Fallback to standard commands
+        for opt in slash_command_options:
+            if opt.label.lower().startswith(value.lower()):
+                return opt.label
+                
+        return None
 
 class TuiHeader(Static):
     """A beautiful custom header for OpenWiki TUI."""
@@ -37,12 +72,11 @@ class ChatInput(Vertical):
     def compose(self):
         yield Input(
             placeholder="Type a message or slash command...",
-            id="chat-input",
-            suggester=SuggestFromList(
-                [opt.label for opt in slash_command_options],
-                case_sensitive=False
-            )
+            id="chat-input"
         )
+
+    def on_mount(self) -> None:
+        self.query_one("#chat-input", Input).suggester = OpenWikiCommandSuggester(self.app)
 
 class PaneDivider(Static, can_focus=True):
     """A vertical divider that resizes the sibling panes on either side of it.

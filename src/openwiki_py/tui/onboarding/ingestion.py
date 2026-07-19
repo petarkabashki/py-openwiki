@@ -36,11 +36,21 @@ class IngestionScreen(Screen):
         content-align: center middle;
     }
     
-    Input#credential-input {
+    Vertical#credentials-form {
+        height: auto;
+        margin-bottom: 2;
+    }
+    
+    Vertical#credentials-form Label {
+        margin-top: 1;
+        color: #a88df2;
+    }
+    
+    Vertical#credentials-form Input {
         background: #202024;
         color: #e1e1e6;
         border: solid #8257e5;
-        margin-bottom: 2;
+        margin-bottom: 1;
     }
     
     ListView#connector-list {
@@ -86,24 +96,25 @@ class IngestionScreen(Screen):
             yield Label("INGESTION CONFIGURATION", id="ingestion-title", classes="ingestion-title")
             yield Label("Select connectors to enable for ingestion:", id="ingestion-info", classes="ingestion-info")
             yield ListView(id="connector-list")
-            yield Input(placeholder="", id="credential-input")
+            yield Vertical(id="credentials-form")
             with Horizontal(id="ingestion-buttons"):
                 yield Button("Back", id="btn-ingestion-back", variant="default")
                 yield Button("Save & Complete", id="btn-ingestion-save", variant="primary")
         yield Footer()
 
     def on_mount(self) -> None:
-        self.query_one("#credential-input", Input).visible = False
+        self.query_one("#credentials-form", Vertical).visible = False
         self.render_view()
-
     def render_view(self) -> None:
         title_label = self.query_one("#ingestion-title", Label)
         info_label = self.query_one("#ingestion-info", Label)
         list_widget = self.query_one("#connector-list", ListView)
-        input_widget = self.query_one("#credential-input", Input)
+        form_container = self.query_one("#credentials-form", Vertical)
         save_btn = self.query_one("#btn-ingestion-save", Button)
 
-        input_widget.visible = False
+        for child in list(form_container.children):
+            child.remove()
+        form_container.visible = False
         list_widget.visible = False
         list_widget.clear()
 
@@ -120,18 +131,30 @@ class IngestionScreen(Screen):
             list_widget.focus()
             save_btn.label = "Save & Complete"
         else:
-            # Sub-View: Ask for environment variables
+            # Sub-View: Dynamically populate credentials form
             conn = self.registry[self.active_connector_id]
             title_label.update(f"CONFIGURE {conn['displayName'].upper()}")
+            info_label.update("Provide credential values below:")
             
-            env_key = self.active_env_keys[self.active_env_index]
-            info_label.update(f"Enter credential value for {env_key}:")
-            input_widget.placeholder = f"Value for {env_key}..."
-            input_widget.password = True
-            input_widget.value = self.temp_credentials.get(env_key, os.environ.get(env_key, ""))
-            input_widget.visible = True
-            input_widget.focus()
-            save_btn.label = "Next"
+            for env_key in self.active_env_keys:
+                val = self.temp_credentials.get(env_key, os.environ.get(env_key, ""))
+                label = Label(f"{env_key}:")
+                inp = Input(
+                    value=val,
+                    placeholder=f"Value for {env_key}...",
+                    password=True,
+                    id=f"input-{env_key}"
+                )
+                form_container.mount(label, inp)
+                
+            form_container.visible = True
+            save_btn.label = "Save Credentials"
+            def focus_first():
+                try:
+                    form_container.query_one(Input).focus()
+                except Exception:
+                    pass
+            self.call_after_refresh(focus_first)
 
     def on_list_view_selected(self, event: ListView.Selected) -> None:
         cid = event.item.id
@@ -157,12 +180,8 @@ class IngestionScreen(Screen):
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "btn-ingestion-back":
             if self.active_connector_id is not None:
-                if self.active_env_index > 0:
-                    self.active_env_index -= 1
-                    self.render_view()
-                else:
-                    self.active_connector_id = None
-                    self.render_view()
+                self.active_connector_id = None
+                self.render_view()
             else:
                 self.dismiss(None)
                 
@@ -176,22 +195,21 @@ class IngestionScreen(Screen):
         if self.active_connector_id is None:
             return
             
-        input_widget = self.query_one("#credential-input", Input)
-        val = input_widget.value.strip()
-        env_key = self.active_env_keys[self.active_env_index]
-        
-        if val:
-            self.temp_credentials[env_key] = val
+        form_container = self.query_one("#credentials-form", Vertical)
+        for env_key in self.active_env_keys:
+            try:
+                inp = form_container.query_one(f"#input-{env_key}", Input)
+                val = inp.value.strip()
+                if val:
+                    self.temp_credentials[env_key] = val
+            except Exception:
+                pass
+                
+        if self.active_connector_id not in self.selected_connector_ids:
+            self.selected_connector_ids.append(self.active_connector_id)
             
-        if self.active_env_index < len(self.active_env_keys) - 1:
-            self.active_env_index += 1
-            self.render_view()
-        else:
-            # Done entering credentials for this connector
-            if self.active_connector_id not in self.selected_connector_ids:
-                self.selected_connector_ids.append(self.active_connector_id)
-            self.active_connector_id = None
-            self.render_view()
+        self.active_connector_id = None
+        self.render_view()
 
     def save_and_complete(self) -> None:
         # Save temp credentials to session environment

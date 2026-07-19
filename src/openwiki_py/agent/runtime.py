@@ -56,7 +56,7 @@ from openwiki_py.agent.utils import (
 
 from deepagents import create_deep_agent, FilesystemPermission
 from deepagents.backends import CompositeBackend, FilesystemBackend
-from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.checkpoint.memory import InMemorySaver
 
 def to_base36(num: int) -> str:
@@ -242,11 +242,11 @@ async def run_openwiki_agent_core(
     if command == "chat":
         checkpointer_path = os.path.expanduser("~/.openwiki/openwiki-py.sqlite")
         os.makedirs(os.path.dirname(checkpointer_path), exist_ok=True)
-        checkpointer_ctx: Any = SqliteSaver.from_conn_string(checkpointer_path)
+        checkpointer_ctx: Any = AsyncSqliteSaver.from_conn_string(checkpointer_path)
     else:
         checkpointer_ctx = contextlib.nullcontext(InMemorySaver())
 
-    with checkpointer_ctx as checkpointer:
+    async with checkpointer_ctx as checkpointer:
         wiki_backend = OpenWikiLocalShellBackend(
             docs_only=(command != "chat"),
             max_output_bytes=100_000,

@@ -77,6 +77,11 @@ class OpenWikiApp(App):
         border-left: solid #a88df2;
     }
     
+    ChatMessage.error-message {
+        background: #1f1212;
+        border-left: solid #ff5555;
+    }
+    
     SelectionMenu {
         background: #121214;
         border: solid #8257e5;
@@ -240,6 +245,10 @@ class OpenWikiApp(App):
         except Exception as e:
             self.query_one(TuiHeader).update_status("Run failed", model_id=self.model_id)
             self.query_one(RunLog).log_debug(f"Error running agent: {str(e)}")
+            
+            history = self.query_one(ChatHistory)
+            history.mount(ChatMessage(sender="error", text=str(e)))
+            history.scroll_end()
 
     @work
     async def run_doc_task(self, command_name: OpenWikiCommand) -> None:
@@ -275,7 +284,7 @@ class OpenWikiApp(App):
         # across threads with call_from_thread.
         if event.type == "text":
             # Direct text tokens
-            if getattr(event, "source", "main") == "main":
+            if getattr(event, "source", "main") in ("main", "subgraph"):
                 self.append_agent_text(event.text)
         elif event.type == "tool_start":
             tool_name = getattr(event, "name", "unknown")

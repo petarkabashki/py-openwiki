@@ -11,6 +11,8 @@ class ChatMessage(Static):
         self.text_content = text
         if sender == "user":
             self.add_class("user-message")
+        elif sender == "error":
+            self.add_class("error-message")
         else:
             self.add_class("agent-message")
 
@@ -19,6 +21,9 @@ class ChatMessage(Static):
         if self.sender == "user":
             render_text.append("You\n", style="bold #8257e5")
             render_text.append(self.text_content, style="#e1e1e6")
+        elif self.sender == "error":
+            render_text.append("⚠️ OpenWiki Run Error\n", style="bold #ff5555")
+            render_text.append(self.text_content, style="#ff9999")
         else:
             render_text.append("OpenWiki\n", style="bold #a88df2")
             render_text.append(self.text_content, style="#e1e1e6")
