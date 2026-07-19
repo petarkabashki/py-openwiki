@@ -1,4 +1,3 @@
-import os
 from typing import Any, Dict, List, Optional, Callable, cast
 from textual.screen import Screen
 from textual.widgets import Label, Input, ListView, ListItem, Button, Footer
@@ -18,6 +17,7 @@ from openwiki_py.constants import (
     OPENWIKI_PROVIDER_ENV_KEY,
 )
 from openwiki_py.onboarding import save_openwiki_onboarding_config
+from openwiki_py.env import save_openwiki_env
 
 class OnboardingScreen(Screen):
     CSS = """
@@ -90,6 +90,8 @@ class OnboardingScreen(Screen):
         self.steps: List[PromptStep] = []
         self.step_index = 0
         self.temp_values: Dict[str, Any] = {}
+        self.is_custom_model_input = False
+        self.model_option_ids: Dict[str, str] = {}
 
     def compose(self) -> ComposeResult:
         with Vertical(id="onboarding-panel"):
@@ -184,13 +186,24 @@ class OnboardingScreen(Screen):
             input_widget.focus()
 
         elif step == "model":
-            info_label.update(f"Select the target model for {getProviderLabel(self.provider)}:")
-            options = getProviderModelOptions(self.provider)
-            for m in options:
-                list_widget.append(ListItem(Label(m.label), id=m.id))
-            list_widget.append(ListItem(Label("Custom Model ID..."), id="custom"))
-            list_widget.visible = True
-            list_widget.focus()
+            if self.is_custom_model_input:
+                info_label.update(f"Enter the custom model ID for {getProviderLabel(self.provider)}:")
+                input_widget.placeholder = "e.g. gpt-5.6-terra"
+                input_widget.password = False
+                input_widget.value = self.temp_values.get("model", "")
+                input_widget.visible = True
+                input_widget.focus()
+            else:
+                info_label.update(f"Select the target model for {getProviderLabel(self.provider)}:")
+                options = getProviderModelOptions(self.provider)
+                self.model_option_ids = {}
+                for i, m in enumerate(options):
+                    safe_id = f"model-opt-{i}"
+                    self.model_option_ids[safe_id] = m.id
+                    list_widget.append(ListItem(Label(m.label), id=safe_id))
+                list_widget.append(ListItem(Label("Custom Model ID..."), id="custom"))
+                list_widget.visible = True
+                list_widget.focus()
 
         elif step == "langsmith":
             info_label.update("Optional: Enter LangSmith API Key to enable execution tracing:")
@@ -207,6 +220,7 @@ class OnboardingScreen(Screen):
             list_widget.focus()
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
+        event.stop()
         self.handle_next()
 
     def on_list_view_selected(self, event: ListView.Selected) -> None:
@@ -229,7 +243,10 @@ class OnboardingScreen(Screen):
                     self.handle_next(list_view.children[0].id)
 
     def handle_back(self) -> None:
-        if self.step_index > 0:
+        if self.get_current_step() == "model" and self.is_custom_model_input:
+            self.is_custom_model_input = False
+            self.render_step()
+        elif self.step_index > 0:
             self.step_index -= 1
             self.render_step()
         else:
@@ -248,11 +265,23 @@ class OnboardingScreen(Screen):
             )
             return
 
+        if step == "model" and not self.is_custom_model_input and choice_value == "custom":
+            self.is_custom_model_input = True
+            self.temp_values.pop("model", None)
+            self.render_step()
+            return
+
         # Collect value
         if choice_value is not None:
             val = choice_value
         else:
             val = self.query_one("#onboarding-input", Input).value.strip()
+
+        if step == "model" and self.is_custom_model_input and not val:
+            return
+
+        if step == "model" and not self.is_custom_model_input:
+            val = self.model_option_ids.get(val, val)
 
         # Update temp states
         self.temp_values[step] = val
@@ -278,54 +307,83 @@ class OnboardingScreen(Screen):
             self.handle_next(code)
 
     def save_and_complete(self) -> None:
-        # Save credentials to env
+        # Collect credentials to persist to ~/.openwiki/.env (not just this
+        # process's os.environ), so they survive a restart instead of
+        # forcing onboarding again every time.
+        env_updates: Dict[str, str] = {}
+
         if "api-key" in self.temp_values:
             env_key = getProviderApiKeyEnvKey(self.provider)
             if env_key:
-                os.environ[env_key] = self.temp_values["api-key"]
+                env_updates[env_key] = self.temp_values["api-key"]
 
         if "secret-key" in self.temp_values:
             env_key = getProviderSecretKeyEnvKey(self.provider)
             if env_key:
-                os.environ[env_key] = self.temp_values["secret-key"]
+                env_updates[env_key] = self.temp_values["secret-key"]
 
         if "base-url" in self.temp_values:
             env_key = getProviderBaseUrlEnvKey(self.provider)
             if env_key:
-                os.environ[env_key] = self.temp_values["base-url"]
+                env_updates[env_key] = self.temp_values["base-url"]
 
         if "region" in self.temp_values:
             env_key = getProviderRegionEnvKey(self.provider)
             if env_key:
-                os.environ[env_key] = self.temp_values["region"]
+                env_updates[env_key] = self.temp_values["region"]
 
         if "langsmith" in self.temp_values and self.temp_values["langsmith"]:
-            os.environ["LANGSMITH_API_KEY"] = self.temp_values["langsmith"]
-            os.environ["LANGCHAIN_TRACING_V2"] = "true"
+            env_updates["LANGSMITH_API_KEY"] = self.temp_values["langsmith"]
+            env_updates["LANGCHAIN_TRACING_V2"] = "true"
 
-        os.environ[OPENWIKI_PROVIDER_ENV_KEY] = self.provider
-        
+        env_updates[OPENWIKI_PROVIDER_ENV_KEY] = self.provider
+
         model_id = self.temp_values.get("model") or getDefaultModelId(self.provider)
-        if model_id == "custom":
-            model_id = "custom-model"
-        os.environ["OPENWIKI_MODEL_ID"] = model_id
+        env_updates["OPENWIKI_MODEL_ID"] = model_id
 
-        # Generate config dict for onboarding.json
+        # Generate config dict for onboarding.json.
+        #
+        # completedAt and wikiGoal are what onboarding.is_onboarding_complete
+        # actually checks (needs_credential_setup relies on it via
+        # is_openwiki_onboarding_complete_sync / is_repository_code_..._sync).
+        # This wizard has no separate wiki-goal step (unlike the upstream TS
+        # wizard's template/goal picker), so seed a sensible default here --
+        # otherwise onboarding could never be marked complete and every
+        # restart would ask for credentials again regardless of what's
+        # already saved. Users can still edit the goal afterward via
+        # ~/.openwiki/INSTRUCTIONS.md (personal) or openwiki/INSTRUCTIONS.md
+        # (code), which save_openwiki_onboarding_config writes wikiGoal to.
+        import datetime
+        is_code_mode = self.mode == "code"
+        default_wiki_goal = (
+            "Maintain repository documentation for this codebase."
+            if is_code_mode
+            else "Maintain a personal knowledge wiki from configured sources."
+        )
         onboarding_config = {
-            "modeId": "code" if self.mode == "code" else "personal",
+            "modeId": "code" if is_code_mode else "personal",
             "provider": self.provider,
             "modelId": model_id,
             "onboardingCompleted": True,
+            "completedAt": datetime.datetime.utcnow().isoformat() + "Z",
+            "wikiGoal": default_wiki_goal,
         }
-        
-        # Async persist config to onboarding.json
+
+        # Async persist credentials and onboarding config to disk.
         import asyncio
+        loop = asyncio.get_event_loop()
+        asyncio.run_coroutine_threadsafe(save_openwiki_env(env_updates), loop)
         asyncio.run_coroutine_threadsafe(
             save_openwiki_onboarding_config(onboarding_config),
-            asyncio.get_event_loop()
+            loop,
         )
+
+        # Dismiss this screen (popping it off the top of the stack) before
+        # notifying on_complete, which may push a new screen (e.g.
+        # IngestionScreen) of its own -- calling dismiss() afterward would
+        # instead pop that newly-pushed screen, since Screen.dismiss() always
+        # pops whatever is currently on top rather than specifically `self`.
+        self.dismiss(onboarding_config)
 
         if self.on_complete:
             self.on_complete(onboarding_config)
-
-        self.dismiss(onboarding_config)

@@ -151,6 +151,7 @@ class IngestionScreen(Screen):
                 self.render_view()
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
+        event.stop()
         self.handle_credential_submit()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:

@@ -79,12 +79,16 @@ async def save_repository_wiki_instructions(repo_root: Union[str, Path], wiki_go
     instructions_path.chmod(0o644)
 
 def is_onboarding_complete(config: Dict[str, Any]) -> bool:
+    # Note: this intentionally does not also require an ingestionSchedule
+    # (or code mode) to be present. This TUI's IngestionScreen has no
+    # scheduling step, so ingestionSchedule can never be set through any
+    # currently-implemented UI path -- requiring it here would mean personal
+    # mode onboarding could never be considered complete, forcing onboarding
+    # to re-run on every restart no matter what the user does.
     completed_at = config.get("completedAt")
     wiki_goal = config.get("wikiGoal")
-    is_code = is_code_mode_config(config)
-    ingestion_schedule = config.get("ingestionSchedule")
-    
-    return bool(completed_at and wiki_goal and (is_code or ingestion_schedule))
+
+    return bool(completed_at and wiki_goal)
 
 def is_openwiki_onboarding_complete_sync() -> bool:
     if not openwiki_onboarding_path.exists():

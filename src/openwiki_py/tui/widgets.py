@@ -1,3 +1,4 @@
+from textual import events
 from textual.widgets import Input, Static
 from textual.containers import Vertical
 from rich.text import Text
@@ -29,6 +30,101 @@ class TuiHeader(Static):
 
 class ChatInput(Vertical):
     """Container for input field and controls."""
-    
+
     def compose(self):
         yield Input(placeholder="Type a message or slash command...", id="chat-input")
+
+class PaneDivider(Static, can_focus=True):
+    """A vertical divider that resizes the sibling panes on either side of it.
+
+    Keyboard (left/right arrow keys, once focused) is the reliable way to
+    resize: real terminals vary widely in whether/how they report continuous
+    mouse-move during a drag, so click-drag is offered as a bonus but isn't
+    the only way to do this. Both paths funnel through `_apply_fraction` so
+    they always agree on the current split.
+    """
+
+    ALLOW_SELECT = False
+
+    DEFAULT_CSS = """
+    PaneDivider {
+        width: 1;
+        height: 100%;
+        background: #202024;
+        color: #7c7c8a;
+        content-align: center middle;
+    }
+
+    PaneDivider:hover {
+        background: #8257e5;
+        color: #ffffff;
+    }
+
+    PaneDivider:focus {
+        background: #a88df2;
+        color: #ffffff;
+    }
+    """
+
+    BINDINGS = [
+        ("left", "nudge(-1)", "Shrink left pane"),
+        ("right", "nudge(1)", "Grow left pane"),
+    ]
+
+    def __init__(
+        self,
+        left_id: str,
+        right_id: str,
+        fraction: float = 0.6,
+        step: float = 0.02,
+        min_fraction: float = 0.15,
+        max_fraction: float = 0.85,
+        **kwargs,
+    ) -> None:
+        super().__init__("⋮", **kwargs)
+        self.left_id = left_id
+        self.right_id = right_id
+        self.fraction = fraction
+        self.step = step
+        self.min_fraction = min_fraction
+        self.max_fraction = max_fraction
+        self._dragging = False
+
+    def on_mount(self) -> None:
+        self._apply_fraction(self.fraction)
+
+    def _apply_fraction(self, fraction: float) -> None:
+        if self.parent is None:
+            return
+        self.fraction = max(self.min_fraction, min(self.max_fraction, fraction))
+        left = self.parent.query_one(f"#{self.left_id}")
+        right = self.parent.query_one(f"#{self.right_id}")
+        left.styles.width = f"{self.fraction * 100:.1f}%"
+        right.styles.width = f"{(1 - self.fraction) * 100:.1f}%"
+
+    def action_nudge(self, direction: int) -> None:
+        self._apply_fraction(self.fraction + direction * self.step)
+
+    def on_mouse_down(self, event: events.MouseDown) -> None:
+        self.focus()
+        self._dragging = True
+        self.capture_mouse()
+        event.stop()
+
+    def on_mouse_up(self, event: events.MouseUp) -> None:
+        if self._dragging:
+            self._dragging = False
+            self.release_mouse()
+            event.stop()
+
+    def on_mouse_move(self, event: events.MouseMove) -> None:
+        if not self._dragging or self.parent is None:
+            return
+
+        container_width = self.parent.size.width
+        if container_width <= 0:
+            return
+
+        local_x = event.screen_x - self.parent.region.x
+        self._apply_fraction(local_x / container_width)
+        event.stop()

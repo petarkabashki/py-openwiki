@@ -90,7 +90,6 @@ def needs_credential_setup(
         or url_missing
         or region_missing
         or (model_id_override is None and os.environ.get(OPENWIKI_MODEL_ID_ENV_KEY) is None)
-        or not os.environ.get("LANGSMITH_API_KEY")
     )
 
     if needs_credentials:

@@ -1,10 +1,11 @@
 import os
-from typing import Any, Dict, Optional, List
-from textual.app import App, ComposeResult
+from typing import Any, Dict, Iterable, Optional, List
+from textual.app import App, ComposeResult, SystemCommand
+from textual.screen import Screen
 from textual.widgets import Footer, Input
 from textual.containers import Horizontal
 from textual import work
-from openwiki_py.tui.widgets import TuiHeader, ChatInput
+from openwiki_py.tui.widgets import TuiHeader, ChatInput, PaneDivider
 from openwiki_py.tui.chat import ChatHistory, ChatMessage
 from openwiki_py.tui.run_log import RunLog
 from openwiki_py.tui.slash import parse_slash_command, slash_command_options, SlashCommand
@@ -12,6 +13,7 @@ from openwiki_py.commands import RunCommand
 from openwiki_py.constants import (
     getDefaultModelId,
     resolveConfiguredProvider,
+    OPENWIKI_MODEL_ID_ENV_KEY,
 )
 from openwiki_py.agent.types import OpenWikiRunEvent, OpenWikiCommand
 
@@ -116,8 +118,19 @@ class OpenWikiApp(App):
     def __init__(self, command: RunCommand, **kwargs) -> None:
         super().__init__(**kwargs)
         self.command = command
-        self.model_id = command.modelId or "default"
         self.provider = resolveConfiguredProvider()
+        # Priority matches agent.runtime.resolve_model_id: explicit --modelId,
+        # then the persisted OPENWIKI_MODEL_ID (loaded into os.environ from
+        # ~/.openwiki/.env at startup), then the provider's built-in default.
+        # The old `or "default"` fallback used a placeholder string that is
+        # not a real model ID and also shadowed the persisted env var, since
+        # it made the `options.modelId or os.environ.get(...)` check in
+        # resolve_model_id always short-circuit to "default".
+        self.model_id = (
+            command.modelId
+            or os.environ.get(OPENWIKI_MODEL_ID_ENV_KEY)
+            or getDefaultModelId(self.provider)
+        )
         self._prompt_state: Optional[Dict[str, Any]] = None
         self.current_agent_message: Optional[ChatMessage] = None
         
@@ -125,7 +138,8 @@ class OpenWikiApp(App):
         yield TuiHeader(model_id=self.model_id, subtitle="Interactive OpenWiki Session")
         with Horizontal():
             yield ChatHistory(id="chat-history")
-            yield RunLog(id="run-log", highlight=True, markup=True)
+            yield PaneDivider(left_id="chat-history", right_id="run-log", id="pane-divider")
+            yield RunLog(id="run-log", highlight=True, markup=True, wrap=True, min_width=1)
         yield ChatInput()
         yield Footer()
         
@@ -166,13 +180,21 @@ class OpenWikiApp(App):
             log.write(f"  - Enabled connector: [bold]{instance['name']}[/]")
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
+        if event.input.id != "chat-input":
+            # Not the main chat box (e.g. a masked credential input on a
+            # pushed onboarding/ingestion/oauth screen) -- those screens stop
+            # this event themselves, but never treat a stray one as a chat
+            # message, since that would leak secrets into the transcript and
+            # forward them to the agent.
+            return
+
         text = event.value.strip()
         if not text:
             return
-            
+
         input_widget = self.query_one("#chat-input", Input)
         input_widget.value = ""
-        
+
         self.handle_user_input(text)
 
     def handle_user_input(self, text: str) -> None:
@@ -246,23 +268,25 @@ class OpenWikiApp(App):
             self.query_one(RunLog).log_debug(f"Error running {command_name}: {str(e)}")
 
     def handle_stream_event(self, event: OpenWikiRunEvent) -> None:
+        # Called synchronously from the same asyncio task/thread as the app
+        # (run_agent_task/run_doc_task are async @work jobs, not thread=True
+        # workers), so UI methods are invoked directly rather than marshaled
+        # across threads with call_from_thread.
         if event.type == "text":
             # Direct text tokens
             if getattr(event, "source", "main") == "main":
-                self.call_from_thread(self.append_agent_text, event.text)
+                self.append_agent_text(event.text)
         elif event.type == "tool_start":
-            tool_name = getattr(event, "tool", "unknown")
+            tool_name = getattr(event, "name", "unknown")
             tool_input = str(getattr(event, "input", ""))
-            self.call_from_thread(self.query_one(RunLog).log_tool_start, tool_name, tool_input)
+            self.query_one(RunLog).log_tool_start(tool_name, tool_input)
         elif event.type == "tool_end":
-            tool_name = getattr(event, "tool", "unknown")
-            tool_output = str(getattr(event, "output", ""))
-            if len(tool_output) > 200:
-                tool_output = tool_output[:200] + "..."
-            self.call_from_thread(self.query_one(RunLog).log_tool_end, tool_name, tool_output)
+            tool_name = getattr(event, "name", "unknown")
+            tool_status = str(getattr(event, "status", ""))
+            self.query_one(RunLog).log_tool_end(tool_name, tool_status)
         elif event.type == "debug":
             msg = getattr(event, "message", "")
-            self.call_from_thread(self.query_one(RunLog).log_debug, msg)
+            self.query_one(RunLog).log_debug(msg)
 
     def append_agent_text(self, text: str) -> None:
         history = self.query_one(ChatHistory)
@@ -273,10 +297,21 @@ class OpenWikiApp(App):
             self.current_agent_message.update_text(text)
         history.scroll_end()
 
+    def get_system_commands(self, screen: Screen) -> Iterable[SystemCommand]:
+        yield from super().get_system_commands(screen)
+        for opt in slash_command_options:
+            yield SystemCommand(
+                opt.label,
+                opt.description,
+                lambda command=opt.label: self.execute_slash_command(
+                    SlashCommand(command=command, args=[])
+                ),
+            )
+
     def execute_slash_command(self, slash: SlashCommand) -> None:
         log = self.query_one(RunLog)
         cmd = slash.command
-        
+
         if cmd == "/exit":
             self.exit(0)
             
@@ -302,6 +337,7 @@ class OpenWikiApp(App):
                 self.model_id = new_model
                 self.query_one(TuiHeader).update_status("Model updated", model_id=new_model)
                 log.write(f"Model switched to: [bold]{new_model}[/]")
+                self.persist_env_updates({OPENWIKI_MODEL_ID_ENV_KEY: new_model})
             else:
                 self.show_model_menu()
                 
@@ -382,6 +418,15 @@ class OpenWikiApp(App):
         self.model_id = model_id
         self.query_one(TuiHeader).update_status("Model updated", model_id=model_id)
         self.query_one(RunLog).write(f"Model switched to: [bold]{model_id}[/]")
+        self.persist_env_updates({OPENWIKI_MODEL_ID_ENV_KEY: model_id})
+
+    def persist_env_updates(self, updates: Dict[str, str]) -> None:
+        """Write env var updates to ~/.openwiki/.env (not just os.environ),
+        so settings changed mid-session (model, API key, LangSmith key)
+        survive a restart the same way onboarding-set values do."""
+        import asyncio
+        from openwiki_py.env import save_openwiki_env
+        asyncio.run_coroutine_threadsafe(save_openwiki_env(updates), asyncio.get_event_loop())
 
     def prompt_for_value(self, prompt_type: str, prompt_message: str) -> None:
         self._prompt_state = {"type": prompt_type}
@@ -411,7 +456,8 @@ class OpenWikiApp(App):
         env_key = getProviderApiKeyEnvKey(self.provider)
         if env_key:
             os.environ[env_key] = key
-            log.write(f"API key for [bold]{self.provider}[/] saved to current session.")
+            self.persist_env_updates({env_key: key})
+            log.write(f"API key for [bold]{self.provider}[/] saved.")
         else:
             log.write(f"Provider [bold]{self.provider}[/] does not require an API key.")
 
@@ -420,8 +466,10 @@ class OpenWikiApp(App):
         if key:
             os.environ["LANGSMITH_API_KEY"] = key
             os.environ["LANGCHAIN_TRACING_V2"] = "true"
-            log.write("LangSmith tracking key saved to current session.")
+            self.persist_env_updates({"LANGSMITH_API_KEY": key, "LANGCHAIN_TRACING_V2": "true"})
+            log.write("LangSmith tracking key saved.")
         else:
             os.environ.pop("LANGSMITH_API_KEY", None)
             os.environ.pop("LANGCHAIN_TRACING_V2", None)
+            self.persist_env_updates({"LANGSMITH_API_KEY": "", "LANGCHAIN_TRACING_V2": ""})
             log.write("LangSmith key cleared.")
